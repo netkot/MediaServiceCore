@@ -43,6 +43,8 @@ internal object FormatInfoWrapper {
     private val VR_CLIENT_LIST = (arrayOf(Pair(AppClient.ANDROID_VR, ProviderType.LEGACY)) +
             CLIENT_LIST.filter { it.first != AppClient.ANDROID_VR })
     @Volatile private var mPreferVrClient = false
+    private var mLastVideoId: String? = null
+    private var mVrRetried = false
     private var mActualClient: Pair<AppClient, ProviderType>? = null
     private var mNextClient: Pair<AppClient, ProviderType>? = null
     private var mIsUnplayable: Boolean = false
@@ -64,6 +66,13 @@ internal object FormatInfoWrapper {
 
                 checkSigned()
 
+                if (mPreferVrClient && videoId != mLastVideoId) {
+                    // Quest: every new video starts with the VR client again (a previous error may have switched it)
+                    mNextClient = null
+                    mVrRetried = false
+                }
+                mLastVideoId = videoId
+
                 val formatInfo = firstPlayable(videoId, clickTrackingParams)
 
                 mIsUnplayable = formatInfo?.isUnplayable ?: true
@@ -81,6 +90,15 @@ internal object FormatInfoWrapper {
     fun switchNextClient(force: Boolean) {
         // Try to reset pot cache for the last video
         if (!force && !mIsUnplayable && (mActualClient?.let { PoTokenGate.resetCache(it.first) } ?: false)) {
+            return
+        }
+
+        // Quest: VR client urls sometimes get 403. Retry it once with fresh urls before falling back to
+        // a TV client, which gets VR180 videos flattened.
+        if (!force && mPreferVrClient && !mVrRetried && (mActualClient ?: clientList()[0]).first == AppClient.ANDROID_VR) {
+            mVrRetried = true
+            mCachedFormatInfo = null
+            mNextClient = clientList()[0]
             return
         }
 
