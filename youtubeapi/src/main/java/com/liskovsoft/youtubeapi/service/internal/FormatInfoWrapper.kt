@@ -44,7 +44,8 @@ internal object FormatInfoWrapper {
             CLIENT_LIST.filter { it.first != AppClient.ANDROID_VR })
     @Volatile private var mPreferVrClient = false
     private var mLastVideoId: String? = null
-    private var mVrRetried = false
+    private var mVrRetryTimeMs = 0L
+    private const val VR_RETRY_INTERVAL_MS = 20_000L
     private var mActualClient: Pair<AppClient, ProviderType>? = null
     private var mNextClient: Pair<AppClient, ProviderType>? = null
     private var mIsUnplayable: Boolean = false
@@ -69,7 +70,7 @@ internal object FormatInfoWrapper {
                 if (mPreferVrClient && videoId != mLastVideoId) {
                     // Quest: every new video starts with the VR client again (a previous error may have switched it)
                     mNextClient = null
-                    mVrRetried = false
+                    mVrRetryTimeMs = 0L
                 }
                 mLastVideoId = videoId
 
@@ -93,10 +94,12 @@ internal object FormatInfoWrapper {
             return
         }
 
-        // Quest: VR client urls sometimes get 403. Retry it once with fresh urls before falling back to
-        // a TV client, which gets VR180 videos flattened.
-        if (!force && mPreferVrClient && !mVrRetried && (mActualClient ?: clientList()[0]).first == AppClient.ANDROID_VR) {
-            mVrRetried = true
+        // Quest: VR client urls expire from time to time (403). Retry it with fresh urls before falling back to
+        // a TV client, which gets VR180 videos flattened. Two errors within the interval mean the client is really broken.
+        val now = System.currentTimeMillis()
+        if (!force && mPreferVrClient && now - mVrRetryTimeMs > VR_RETRY_INTERVAL_MS &&
+                (mActualClient ?: clientList()[0]).first == AppClient.ANDROID_VR) {
+            mVrRetryTimeMs = now
             mCachedFormatInfo = null
             mNextClient = clientList()[0]
             return
