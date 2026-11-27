@@ -38,6 +38,11 @@ internal object FormatInfoWrapper {
         //AppClient.TV_SIMPLY, // hangs?
         //AppClient.ANDROID_SDK_LESS, // doesn't require pot (hangs on Cronet!)
     )
+    // Quest VR: the VR client gets the real spherical formats (VR180 / 360 meshes) that TV clients receive flattened.
+    // Other clients stay in the list as fallbacks.
+    private val VR_CLIENT_LIST = (arrayOf(Pair(AppClient.ANDROID_VR, ProviderType.LEGACY)) +
+            CLIENT_LIST.filter { it.first != AppClient.ANDROID_VR })
+    @Volatile private var mPreferVrClient = false
     private var mActualClient: Pair<AppClient, ProviderType>? = null
     private var mNextClient: Pair<AppClient, ProviderType>? = null
     private var mIsUnplayable: Boolean = false
@@ -145,7 +150,7 @@ internal object FormatInfoWrapper {
                 return result
             }
 
-            nextClient = Helpers.getNextValue(CLIENT_LIST, nextClient)
+            nextClient = Helpers.getNextValue(clientList(), nextClient)
         } while (nextClient != beginClient)
 
         return null
@@ -198,22 +203,42 @@ internal object FormatInfoWrapper {
         return MediaServiceData.instance()
     }
 
+    private fun clientList(): Array<Pair<AppClient, ProviderType>> {
+        return if (mPreferVrClient) VR_CLIENT_LIST else CLIENT_LIST
+    }
+
+    /**
+     * Quest VR: fetch formats with the VR client first (real VR180/360 projections).
+     */
+    @JvmStatic
+    fun setPreferVrClient(prefer: Boolean) {
+        synchronized(lock) {
+            if (mPreferVrClient == prefer) {
+                return
+            }
+            mPreferVrClient = prefer
+            mNextClient = null
+            mActualClient = clientList()[0]
+            mCachedFormatInfo = null
+        }
+    }
+
     private fun getClient(): Pair<AppClient, ProviderType> {
-        return mNextClient ?: CLIENT_LIST[0]
+        return mNextClient ?: clientList()[0]
     }
 
     @JvmStatic
     fun getActualClient(): AppClient {
-        return (mNextClient ?: CLIENT_LIST[0]).first
+        return (mNextClient ?: clientList()[0]).first
     }
 
     private fun switchNextClientInt() {
-        mNextClient = Helpers.getNextValue(CLIENT_LIST, mActualClient)
+        mNextClient = Helpers.getNextValue(clientList(), mActualClient)
     }
 
     private fun resetClientInt() {
         mNextClient = null
-        mActualClient = CLIENT_LIST[0]
+        mActualClient = clientList()[0]
         persistClient()
     }
 
